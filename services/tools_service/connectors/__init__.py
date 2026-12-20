@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from ..secrets import SecretSource
 from .atlassian import ConfluenceClient, JiraClient
-from .base import NotConfigured, UpstreamError, WritesDisabled
+from .base import NotConfigured, UncertainWrite, UpstreamError, WritesDisabled
 from .servicenow import ServiceNowClient
 
 

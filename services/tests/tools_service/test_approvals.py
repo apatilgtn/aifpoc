@@ -158,3 +158,77 @@ def test_invalid_change_is_rejected_before_it_is_stored(client):
 def test_approval_routes_are_not_agent_tools():
     paths = make().app.openapi()["paths"]
     assert not [p for p in paths if p.startswith("/approvals")]
+
+
+# ---- uncertain writes, stuck claims, and what the agent sees of a proposal (v9) ----
+
+def audit_outcomes(caplog, operation: str) -> list[str]:
+    return [json.loads(r.getMessage())["outcome"] for r in caplog.records
+            if r.name == "audit" and json.loads(r.getMessage()).get("operation") == operation]
+
+
+@respx.mock
+def test_connector_timeout_after_sending_a_change_is_unknown(client, caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+    respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(side_effect=httpx.ReadTimeout("slow"))
+    row = propose_comment(client)
+    r = client.post(f"/approvals/{row['approval_id']}/approve", headers=approver(WHO))
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "unknown"
+    assert r.json()["answer"]["ok"] is False and r.json()["answer"]["error_status"] == 504
+    assert "Check" in r.json()["answer"]["error"]
+    assert audit_outcomes(caplog, "add_comment")[-1] == "unknown"
+
+
+@respx.mock
+def test_change_that_never_reached_the_system_is_failed(client):
+    respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(side_effect=httpx.ConnectError("refused"))
+    row = propose_comment(client)
+    r = client.post(f"/approvals/{row['approval_id']}/approve", headers=approver(WHO))
+    assert r.json()["status"] == "failed"
+
+
+@respx.mock
+def test_unexpected_error_does_not_leave_the_change_executing(client, caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+    respx.post(f"{SITE}/rest/api/3/issue").mock(return_value=httpx.Response(201, json={"unexpected": True}))
+    r = client.post("/jira/issues", json={"project": "OPS", "summary": "Disk alert", "requested_by": WHO}, headers=H)
+    row = r.json()["data"][0]
+    r = client.post(f"/approvals/{row['approval_id']}/approve", headers=approver(WHO))
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "unknown"
+    assert r.json()["answer"]["ok"] is False
+    assert client.get(f"/approvals/{row['approval_id']}", headers=approver(WHO)).json()["status"] == "unknown"
+    assert client.post(f"/approvals/{row['approval_id']}/approve", headers=approver(WHO)).status_code == 409
+    assert audit_outcomes(caplog, "create_issue")[-1] == "unknown"
+
+
+@respx.mock
+def test_agent_gets_a_masked_short_proposal_but_the_approver_and_system_get_the_exact_text(client):
+    route = respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(return_value=httpx.Response(201, json={"id": "5"}))
+    text = "Reset done. password=Hunter2Secret! " + "x" * 3000
+    r = client.post("/jira/issues/OPS-9/comments", json={"text": text, "requested_by": WHO}, headers=H)
+    body = r.json()
+    row = body["data"][0]
+    seen = row["details"]["text"]
+    assert "Hunter2Secret" not in seen
+    assert len(seen) <= 600
+    assert body["masked"]["count"] >= 1
+    assert f"[[approve:{row['approval_id']}]]" in row["next_step"]
+    exact = client.get(f"/approvals/{row['approval_id']}", headers=approver(WHO)).json()["details"]["text"]
+    assert exact == text
+    client.post(f"/approvals/{row['approval_id']}/approve", headers=approver(WHO))
+    assert "Hunter2Secret" in route.calls.last.request.content.decode()
+
+
+def test_a_change_being_run_is_never_dropped_to_make_room():
+    import asyncio
+    store = PendingStore(max_items=2)
+    kw = dict(domain="jira", operation="add_comment", system="Jira", action="a", target="t",
+              details={}, params={}, requested_by=WHO)
+    running = store.create(**kw)
+    asyncio.run(store.claim(running.id, WHO))
+    store.create(**kw)
+    store.create(**kw)
+    store.create(**kw)
+    assert store.get(running.id, WHO).status == "executing"

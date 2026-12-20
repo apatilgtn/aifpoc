@@ -19,7 +19,11 @@ const STATUS_MESSAGES: Record<number, string> = {
   429: 'The assistant is busy. Try again in a minute.',
 };
 
-export function useChat(getToken: GetToken, fetchImpl: typeof fetch = fetch.bind(globalThis)) {
+// One function for the whole app: a new one per render would rebuild the approvals client every
+// render, and each approval card would reload on every streamed chunk.
+const defaultFetch: typeof fetch = (input, init) => fetch(input, init);
+
+export function useChat(getToken: GetToken, fetchImpl: typeof fetch = defaultFetch) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();

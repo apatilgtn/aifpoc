@@ -122,3 +122,11 @@ test('approving sends the user token and the conversation id', async () => {
   expect(init.headers.Authorization).toBe('Bearer tok');
   expect(JSON.parse(init.body)).toEqual({ conversation_id: 'c1' });
 });
+
+test('the approvals client stays the same across renders with the default fetch', () => {
+  const getToken = async () => 'tok';
+  const { result, rerender } = renderHook(() => useChat(getToken));
+  const first = result.current.approvals;
+  rerender();
+  expect(result.current.approvals).toBe(first);
+});

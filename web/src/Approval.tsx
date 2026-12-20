@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /** A pending change stored by the tools service, waiting for the requester's approval (review R2). */
 export interface ApprovalView {
@@ -70,10 +70,14 @@ export function ApprovalCard({ id, client }: { id: string; client: ApprovalClien
   const [view, setView] = useState<ApprovalView | null>(null);
   const [problem, setProblem] = useState<string | undefined>();
   const [working, setWorking] = useState(false);
+  // Load the stored change once per id. The client is read through a ref so that a parent that
+  // re-renders (for example while an answer streams) cannot make the card call the API again.
+  const clientRef = useRef(client);
+  clientRef.current = client;
 
   useEffect(() => {
     let live = true;
-    client
+    clientRef.current
       .get(id)
       .then((r) => {
         if (!live) return;
@@ -84,7 +88,7 @@ export function ApprovalCard({ id, client }: { id: string; client: ApprovalClien
     return () => {
       live = false;
     };
-  }, [id, client]);
+  }, [id]);
 
   const act = async (action: 'approve' | 'cancel') => {
     setWorking(true);

@@ -63,8 +63,10 @@ def guarded(domain: str, operation: str, ttl_seconds: int, timeout_s: float = 20
                 audit("unknown" if write else "timeout", error="timeout")
                 raise GuardrailTimeout(f"{domain}.{operation} timed out after {timeout_s}s") from exc
             except Exception as exc:
-                # Only the exception type: messages can carry upstream text.
-                audit("error", error=type(exc).__name__)
+                # Only the exception type: messages can carry upstream text. For a write, any failure
+                # not known to have happened before sending (exc.uncertain False) leaves the outcome unknown.
+                unknown = write and getattr(exc, "uncertain", True)
+                audit("unknown" if unknown else "error", error=type(exc).__name__)
                 raise
             rows, report = mask(rows)
             rows, truncated, nxt = truncate_rows(rows, max_tokens)

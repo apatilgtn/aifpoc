@@ -17,10 +17,10 @@ from typing import Annotated, Any, Awaitable, Callable
 
 from fastapi import FastAPI, Header, HTTPException, Path
 
-from guardrails import Answer, CallContext, GuardrailTimeout
+from guardrails import Answer, CallContext, GuardrailTimeout, mask
 from guardrails.audit import audit_line
 
-from .connectors import NotConfigured, UpstreamError, WritesDisabled
+from .connectors import NotConfigured, UncertainWrite, UpstreamError, WritesDisabled
 
 TTL_SECONDS = 600
 MAX_PENDING = 500
@@ -67,11 +67,14 @@ class PendingStore:
     def create(self, **kw: Any) -> PendingChange:
         now = self._clock()
         if len(self._items) >= self._max:
-            # Drop finished and expired entries first, then the oldest.
-            for cid in [c for c, p in self._items.items() if p.status != "pending" or now > p.expires]:
+            # Drop finished and expired entries first, then the oldest pending ones. A change being
+            # run is never dropped: its outcome is still needed. The store may briefly exceed max.
+            for cid in [c for c, p in self._items.items()
+                        if p.status not in ("pending", "executing") or (p.status == "pending" and now > p.expires)]:
                 del self._items[cid]
-            while len(self._items) >= self._max:
-                del self._items[next(iter(self._items))]
+            pending = [c for c, p in self._items.items() if p.status == "pending"]
+            while len(self._items) >= self._max and pending:
+                del self._items[pending.pop(0)]
         change = PendingChange(id=str(uuid.uuid4()), created=now, expires=now + self._ttl, **kw)
         self._items[change.id] = change
         return change
@@ -107,17 +110,29 @@ class PendingStore:
             return change
 
 
+SUMMARY_CHARS = 500
+
+
+def _short(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > SUMMARY_CHARS:
+        return value[:SUMMARY_CHARS] + f"... ({len(value)} characters in total; the full text is in the approval card)"
+    return value
+
+
 def pending_answer(change: PendingChange, now: float) -> Answer:
     """What the agent gets back from a change tool."""
     from datetime import datetime, timezone
 
-    from guardrails import MaskReport
-    row = {"outcome": "pending_approval", **change.view(now),
+    # The agent gets a masked, shortened view. The exact text stays in the store for the approver's
+    # preview and for the change itself.
+    view = change.view(now)
+    details, report = mask({k: _short(v) for k, v in view["details"].items()})
+    row = {"outcome": "pending_approval", **view, "details": details,
            "next_step": ("The change has not been made yet. Show the user what will change and tell them to "
                          "approve it with the Approve button in Cloud Lens. End your reply with exactly "
                          f"[[approve:{change.id}]] on its own line.")}
     return Answer(source="Cloud Lens approvals", retrieved_at=datetime.now(timezone.utc), from_cache=False,
-                  scope=f"approval:{change.id}", data=[row], truncated=False, next=None, masked=MaskReport())
+                  scope=f"approval:{change.id}", data=[row], truncated=False, next=None, masked=report)
 
 
 def _failure(status: int, message: str) -> dict:
@@ -157,7 +172,7 @@ def register_approvals(app: FastAPI, Ctx, store: PendingStore, executors: dict[t
             body = {"ok": True, **answer.model_dump(mode="json")}
             partial = any(r.get("outcome") == "partial" for r in answer.data if isinstance(r, dict))
             change.status = "partial" if partial else "done"
-        except GuardrailTimeout:
+        except (GuardrailTimeout, UncertainWrite):
             change.status = "unknown"
             body = _failure(504, "The system did not answer in time; the change may or may not have been made. "
                                  "Check the record before asking again.")
@@ -167,5 +182,10 @@ def register_approvals(app: FastAPI, Ctx, store: PendingStore, executors: dict[t
             change.status, body = "failed", _failure(403, "Write operations are switched off.")
         except NotConfigured as exc:
             change.status, body = "failed", _failure(503, str(exc))
+        except Exception as exc:  # never leave a change stuck in "executing"
+            change.status = "unknown"
+            body = _failure(500, "Something unexpected happened while making the change "
+                                 f"({type(exc).__name__}); it may or may not have been made. "
+                                 "Check the record before asking again.")
         change.result = body
         return {**change.view(store.now()), "answer": body}

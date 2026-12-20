@@ -67,3 +67,12 @@ test('a failed change shows the system error', async () => {
   fireEvent.click(screen.getByRole('button', { name: /approve/i }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Issue does not exist');
 });
+
+test('loads the change once, even when the chat re-renders it with a new client', async () => {
+  const get = vi.fn().mockResolvedValue({ status: 200, body: PENDING });
+  const make = () => ({ get, act: vi.fn() });
+  const { rerender } = render(<ApprovalCard id={AID} client={make()} />);
+  for (let i = 0; i < 5; i++) rerender(<ApprovalCard id={AID} client={make()} />);
+  expect(await screen.findByText('Rotated the keys')).toBeInTheDocument();
+  expect(get).toHaveBeenCalledTimes(1);
+});

@@ -8,19 +8,30 @@ TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 class NotConfigured(Exception):
     """A connector's URL or credentials are not in Key Vault yet."""
+    uncertain = False  # nothing was sent
 
 
 class WritesDisabled(Exception):
-    pass
+    uncertain = False
 
 
 class UpstreamError(Exception):
     """Upstream refused or failed. status is what the tools service returns."""
+    uncertain = False  # the system answered, so we know the change was not made
 
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+class UncertainWrite(UpstreamError):
+    """A change was sent but no answer came back: it may or may not have been made."""
+    uncertain = True
+
+
+# Failures where the request never reached the system, so a change cannot have been made.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
 
 
 def _upstream_message(resp: httpx.Response) -> str:
@@ -87,6 +98,9 @@ class BasicAuthClient:
             try:
                 resp = await client.request(method, path, **kw)
             except httpx.HTTPError as exc:
+                if method.upper() != "GET" and not isinstance(exc, _NOT_SENT):
+                    raise UncertainWrite(504, f"{self.system} did not answer after the change was sent "
+                                              f"({type(exc).__name__}). It may or may not have been made.") from exc
                 raise UpstreamError(502, f"Could not reach {self.system}: {type(exc).__name__}.") from exc
         raise_for_upstream(resp, self.system)
         return resp

@@ -1,5 +1,5 @@
 """Integration service behind APIM: read-only Azure platform operations, plus Jira,
-Confluence and ServiceNow (reads and confirmed writes) when connectors are configured."""
+Confluence and ServiceNow (reads, and changes the requester approves) when connectors are configured."""
 import logging
 import os
 from typing import Annotated
@@ -65,7 +65,8 @@ class Settings(BaseModel):
 
 
 def create_app(settings: Settings, reader: AzureReader, validator: EntraTokenValidator,
-               cache: TTLCache | None = None, saas: SaasConnectors | None = None) -> FastAPI:
+               cache: TTLCache | None = None, saas: SaasConnectors | None = None,
+               approvals: "PendingStore | None" = None) -> FastAPI:
     app = FastAPI(title="Cloud Lens tools service", version="0.2.0",
                   description="Azure platform reads, plus Jira, Confluence and ServiceNow. "
                               "Every response is a standard answer.")
@@ -161,8 +162,9 @@ def create_app(settings: Settings, reader: AzureReader, validator: EntraTokenVal
         return await _cost(ctx)
 
     if saas is not None:
+        from .approvals import PendingStore
         from .saas_routes import register
-        register(app, Ctx, saas, cache)
+        register(app, Ctx, saas, cache, approvals or PendingStore())
 
     return app
 

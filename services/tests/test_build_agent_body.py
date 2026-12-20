@@ -70,3 +70,22 @@ def test_read_only_agent_has_no_change_operations():
 def test_read_write_instructions_explain_requested_by():
     text = body()["definition"]["instructions"]
     assert "requested_by" in text and "Signed-in user" in text
+
+
+# R2: the agent cannot make changes itself; changes wait for the user's Approve button
+def test_instructions_explain_server_side_approval():
+    text = body()["definition"]["instructions"]
+    assert "[[approve:" in text
+    assert "approve button" in text.lower()
+    assert "never say" in text.lower() and "has been made" in text.lower()
+
+
+def test_spec_write_operations_say_nothing_changes_until_approved():
+    for path, ops in SPEC["paths"].items():
+        for method, op in ops.items():
+            if method != "get":
+                assert "until they approve" in op["summary"], path
+
+
+def test_spec_has_no_approval_routes():
+    assert not [p for p in SPEC["paths"] if p.startswith("/approvals")]

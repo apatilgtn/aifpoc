@@ -22,8 +22,8 @@ function ChatPage({ userName, onSignOut }: { userName: string; onSignOut?: () =>
             <span className="tagline">Cloud operations assistant</span>
           </div>
         </div>
-        <span className="pill" title="Changes are made only after you confirm them">
-          Confirm before change
+        <span className="pill" title="Changes are made only after you press Approve">
+          Approve before change
         </span>
         <div className="user">
           <span className="initials" aria-hidden="true">
@@ -37,8 +37,8 @@ function ChatPage({ userName, onSignOut }: { userName: string; onSignOut?: () =>
           )}
         </div>
       </header>
-      <Chat messages={chat.messages} busy={chat.busy} error={chat.error} onSend={chat.send} />
-      <footer>Answers come from live Azure, Jira, Confluence and ServiceNow data through the Foundry agent. Azure is read-only; other changes need your confirmation.</footer>
+      <Chat messages={chat.messages} busy={chat.busy} error={chat.error} onSend={chat.send} approvals={chat.approvals} />
+      <footer>Answers come from live Azure, Jira, Confluence and ServiceNow data through the Foundry agent. Azure is read-only; other changes run only after you approve them.</footer>
     </div>
   );
 }

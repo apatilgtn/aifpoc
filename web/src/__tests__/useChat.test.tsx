@@ -92,3 +92,33 @@ test('shows a sign-in message on 403', async () => {
   await act(() => result.current.send('hi'));
   expect(result.current.error).toMatch(/approved group/i);
 });
+
+// R2: changes wait for the user's Approve button
+const AID = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
+
+test('approval events attach the pending change to the answer', async () => {
+  const fetchImpl = vi.fn().mockResolvedValue(
+    sseResponse([META, ev('text', { delta: 'Approve below.' }), ev('approval', { approval_id: AID }), ev('done', { sources: ['jira'] })]),
+  );
+  const { result } = renderHook(() => useChat(async () => 'tok', fetchImpl));
+  await act(() => result.current.send('add a comment'));
+  expect(result.current.messages[1].approvals).toEqual([AID]);
+});
+
+test('approving sends the user token and the conversation id', async () => {
+  const fetchImpl = vi
+    .fn()
+    .mockResolvedValueOnce(sseResponse([META, ev('approval', { approval_id: AID }), ev('done', { sources: [] })]))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'done' }), { status: 200 }));
+  const { result } = renderHook(() => useChat(async () => 'tok', fetchImpl));
+  await act(() => result.current.send('add a comment'));
+  let out: { status: number; body: { status?: string } } | undefined;
+  await act(async () => {
+    out = await result.current.approvals.act(AID, 'approve');
+  });
+  expect(out).toEqual({ status: 200, body: { status: 'done' } });
+  const [url, init] = fetchImpl.mock.calls[1];
+  expect(url).toBe(`/api/approvals/${AID}/approve`);
+  expect(init.headers.Authorization).toBe('Bearer tok');
+  expect(JSON.parse(init.body)).toEqual({ conversation_id: 'c1' });
+});

@@ -717,7 +717,7 @@
     }
    },
    "post": {
-    "summary": "Create a Jira issue. Only after the user has confirmed the exact details.",
+    "summary": "Prepare a new Jira issue for the user to approve in Cloud Lens. Nothing is created until they approve.",
     "operationId": "create_issue",
     "parameters": [
      {
@@ -893,7 +893,7 @@
   },
   "/jira/issues/{key}/comments": {
    "post": {
-    "summary": "Add a comment to a Jira issue. Only after the user has confirmed the text.",
+    "summary": "Prepare a comment on a Jira issue for the user to approve in Cloud Lens. Nothing is posted until they approve.",
     "operationId": "add_comment",
     "parameters": [
      {
@@ -991,7 +991,7 @@
   },
   "/jira/issues/{key}/transition": {
    "post": {
-    "summary": "Move a Jira issue to another status. Only after the user has confirmed.",
+    "summary": "Prepare moving a Jira issue to another status, for the user to approve in Cloud Lens. Nothing changes until they approve.",
     "operationId": "transition_issue",
     "parameters": [
      {
@@ -1211,7 +1211,7 @@
     }
    },
    "post": {
-    "summary": "Create a Confluence page. Only after the user has confirmed title, space and text.",
+    "summary": "Prepare a new Confluence page for the user to approve in Cloud Lens. Nothing is created until they approve.",
     "operationId": "create_page",
     "parameters": [
      {
@@ -1385,7 +1385,7 @@
     }
    },
    "put": {
-    "summary": "Replace a Confluence page's text. Only after the user has confirmed the new text.",
+    "summary": "Prepare new text for a Confluence page, for the user to approve in Cloud Lens. Nothing changes until they approve.",
     "operationId": "update_page",
     "parameters": [
      {
@@ -1640,7 +1640,7 @@
     }
    },
    "post": {
-    "summary": "Create a ServiceNow incident. Only after the user has confirmed the details.",
+    "summary": "Prepare a new ServiceNow incident for the user to approve in Cloud Lens. Nothing is created until they approve.",
     "operationId": "create_incident",
     "parameters": [
      {
@@ -1814,7 +1814,7 @@
     }
    },
    "patch": {
-    "summary": "Add a work note or comment to an incident, or change its state. Only after the user has confirmed.",
+    "summary": "Prepare a work note, comment or state change on an incident, for the user to approve in Cloud Lens. Nothing changes until they approve.",
     "operationId": "update_incident",
     "parameters": [
      {

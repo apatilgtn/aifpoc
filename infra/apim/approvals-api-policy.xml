@@ -1,0 +1,41 @@
+<policies>
+  <inbound>
+    <base />
+    <!-- Approving a change needs the signed-in user's own token with the Chat.Writer role
+         (members of sg-aifoundry-poc-writers). The agent has no such token, so it cannot approve. -->
+    <validate-azure-ad-token tenant-id="__TENANT_ID__" header-name="Authorization" failed-validation-httpcode="401" failed-validation-error-message="Sign-in required." output-token-variable-name="jwt">
+      <audiences>
+        <audience>__CHAT_API_APP_ID__</audience>
+        <audience>api://__CHAT_API_APP_ID__</audience>
+      </audiences>
+      <required-claims>
+        <claim name="roles" match="any">
+          <value>Chat.Writer</value>
+        </claim>
+      </required-claims>
+    </validate-azure-ad-token>
+    <rate-limit-by-key calls="30" renewal-period="60" counter-key="@(((Jwt)context.Variables[&quot;jwt&quot;]).Claims.GetValueOrDefault(&quot;oid&quot;, &quot;anonymous&quot;))" />
+    <set-header name="x-correlation-id" exists-action="skip">
+      <value>@(context.RequestId.ToString())</value>
+    </set-header>
+    <!-- Who approved comes only from the validated token; anything the caller sent is replaced. -->
+    <set-header name="x-approver-upn" exists-action="override">
+      <value>@{ var t = (Jwt)context.Variables["jwt"]; return t.Claims.GetValueOrDefault("preferred_username", t.Claims.GetValueOrDefault("upn", "")); }</value>
+    </set-header>
+    <set-header name="x-user-upn" exists-action="override">
+      <value>@{ var t = (Jwt)context.Variables["jwt"]; return t.Claims.GetValueOrDefault("preferred_username", t.Claims.GetValueOrDefault("upn", "")); }</value>
+    </set-header>
+    <!-- Replace the user's token with APIM's managed identity token for the tools service. -->
+    <authentication-managed-identity resource="api://__TOOLS_SERVICE_APP_ID__" />
+    <set-backend-service base-url="__TOOLS_BACKEND_URL__/approvals" />
+  </inbound>
+  <backend>
+    <forward-request timeout="60" />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

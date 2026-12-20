@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { ApprovalClient, ApprovalResult } from './Approval';
 import { parseSSE } from './sse';
 
 export interface Msg {
@@ -6,6 +7,8 @@ export interface Msg {
   text: string;
   sources: string[];
   tools: string[];
+  /** Pending changes this answer prepared; each waits for the user's Approve button. */
+  approvals?: string[];
 }
 
 export type GetToken = (forceRefresh?: boolean) => Promise<string>;
@@ -60,6 +63,8 @@ export function useChat(getToken: GetToken, fetchImpl: typeof fetch = fetch.bind
             if (event === 'meta') conversationId.current = data.conversation_id;
             else if (event === 'text') updateLast((m) => ({ ...m, text: m.text + data.delta }));
             else if (event === 'tool_calling') updateLast((m) => ({ ...m, tools: [...m.tools, data.tool] }));
+            else if (event === 'approval')
+              updateLast((m) => ({ ...m, approvals: [...(m.approvals ?? []), data.approval_id] }));
             else if (event === 'done') {
               finished = true;
               updateLast((m) => ({ ...m, sources: data.sources }));
@@ -79,5 +84,29 @@ export function useChat(getToken: GetToken, fetchImpl: typeof fetch = fetch.bind
     [getToken, fetchImpl],
   );
 
-  return { messages, send, busy, error };
+  const approvals: ApprovalClient = useMemo(() => {
+    const call = async (method: 'GET' | 'POST', path: string): Promise<ApprovalResult> => {
+      const go = async (token: string) =>
+        fetchImpl(`/api/approvals/${path}`, {
+          method,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: method === 'POST' ? JSON.stringify({ conversation_id: conversationId.current }) : undefined,
+        });
+      let res = await go(await getToken());
+      if (res.status === 401) res = await go(await getToken(true));
+      let body = {};
+      try {
+        body = await res.json();
+      } catch {
+        /* empty or non-JSON body */
+      }
+      return { status: res.status, body };
+    };
+    return {
+      get: (id) => call('GET', id),
+      act: (id, action) => call('POST', `${id}/${action}`),
+    };
+  }, [getToken, fetchImpl]);
+
+  return { messages, send, busy, error, approvals };
 }

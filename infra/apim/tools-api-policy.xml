@@ -26,6 +26,8 @@
     <set-header name="x-correlation-id" exists-action="skip">
       <value>@(context.RequestId.ToString())</value>
     </set-header>
+    <!-- Only the approvals API may say who approved a change; the agent can never send this header. -->
+    <set-header name="x-approver-upn" exists-action="delete" />
     <set-header name="x-user-upn" exists-action="skip">
       <value>agent</value>
     </set-header>

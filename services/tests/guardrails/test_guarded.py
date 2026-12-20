@@ -74,3 +74,69 @@ async def test_guarded_writes_audit_line(caplog):
         assert key in line
     assert line["correlation_id"] == "corr-1"
     assert line["operation"] == "list_resources"
+
+
+def _audit(caplog):
+    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "audit"]
+
+
+def make_failing(exc, write=False, **kw):
+    @guarded("jira", "create_issue", ttl_seconds=0, cache=TTLCache(), write=write, **kw)
+    async def op(ctx, **params):
+        raise exc
+
+    return op
+
+
+# R5: every exit path is audited, and writes record the attempt first
+async def test_guarded_audits_failures(caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+    with pytest.raises(RuntimeError):
+        await make_failing(RuntimeError("boom"))(CTX)
+    lines = _audit(caplog)
+    assert lines[-1]["outcome"] == "error"
+    assert lines[-1]["error"] == "RuntimeError"
+    assert "boom" not in json.dumps(lines)
+
+
+async def test_guarded_audits_timeouts(caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+    with pytest.raises(GuardrailTimeout):
+        await make_op([], [], sleep=1.0, timeout_s=0.05)(CTX)
+    assert _audit(caplog)[-1]["outcome"] == "timeout"
+
+
+async def test_guarded_write_records_attempt_then_outcome(caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+
+    @guarded("jira", "create_issue", ttl_seconds=0, cache=TTLCache(), write=True)
+    async def op(ctx, **params):
+        return [{"key": "OPS-1"}], "Jira", "site:x"
+
+    await op(CTX, project="OPS")
+    lines = _audit(caplog)
+    assert [l["outcome"] for l in lines] == ["attempt", "success"]
+    assert lines[0]["operation_id"] == lines[1]["operation_id"]
+
+
+async def test_guarded_write_timeout_is_unknown(caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+
+    @guarded("jira", "create_issue", ttl_seconds=0, cache=TTLCache(), write=True, timeout_s=0.05)
+    async def op(ctx, **params):
+        await asyncio.sleep(1)
+
+    with pytest.raises(GuardrailTimeout):
+        await op(CTX)
+    assert _audit(caplog)[-1]["outcome"] == "unknown"
+
+
+async def test_guarded_partial_rows_audited_as_partial(caplog):
+    caplog.set_level(logging.INFO, logger="audit")
+
+    @guarded("jira", "transition_issue", ttl_seconds=0, cache=TTLCache(), write=True)
+    async def op(ctx, **params):
+        return [{"key": "OPS-1", "outcome": "partial"}], "Jira", "site:x"
+
+    await op(CTX)
+    assert _audit(caplog)[-1]["outcome"] == "partial"

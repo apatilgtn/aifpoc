@@ -1,11 +1,16 @@
-"""Jira, Confluence and ServiceNow routes. Reads are cached briefly; writes are never cached,
-are audited like reads, and can be switched off with WRITES_ENABLED=false."""
+"""Jira, Confluence and ServiceNow routes. Reads are cached briefly. A change route never changes
+anything: it validates the request and stores a pending change that the requester approves in
+Cloud Lens (see approvals.py). The stored change then runs once, is audited, and is stamped with
+the approver's name. WRITES_ENABLED=false refuses changes outright."""
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Path, Query
 from pydantic import BaseModel, Field
 
 from guardrails import Answer, TTLCache, guarded
+from guardrails.audit import audit_line
+
+from .approvals import PendingStore, pending_answer, register_approvals
 
 from .connectors import NotConfigured, SaasConnectors, UpstreamError, WritesDisabled
 from .main import tool_error
@@ -73,7 +78,7 @@ class UpdateIncident(Requested):
     state: str | None = Field(default=None, pattern=SNOW_VALUE, description="New state, e.g. In Progress")
 
 
-def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache) -> None:
+def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache, approvals: PendingStore) -> None:
     jira, conf, snow = saas.jira, saas.confluence, saas.servicenow
 
     @app.exception_handler(NotConfigured)
@@ -88,15 +93,23 @@ def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache) -> None:
     async def _writes_off(_, exc):
         return tool_error(403, "Write operations are switched off.")
 
-    def as_user(ctx, body: Requested):
-        """Audit and stamp writes with the person who asked, not the shared service account."""
-        return ctx.model_copy(update={"user": body.requested_by})
+    def propose(ctx, body: Requested, domain: str, operation: str, system: str, action: str, target: str,
+                details: dict, params: dict) -> Answer:
+        """Store the change for the requester to approve; nothing is sent to the system yet."""
+        if not saas.writes_enabled:
+            raise WritesDisabled()
+        change = approvals.create(domain=domain, operation=operation, system=system, action=action, target=target,
+                                  details={k: v for k, v in details.items() if v is not None}, params=params,
+                                  requested_by=body.requested_by)
+        audit_line(caller=ctx.caller, user=body.requested_by, correlation_id=ctx.correlation_id,
+                   approval_id=change.id, domain=domain, operation=operation, write=True, outcome="pending")
+        return pending_answer(change, approvals.now())
 
     def read(domain: str, name: str, ttl: int = 60):
         return guarded(domain, name, ttl_seconds=ttl, cache=cache)
 
     def write(domain: str, name: str):
-        inner = guarded(domain, name, ttl_seconds=0, cache=cache)
+        inner = guarded(domain, name, ttl_seconds=0, cache=cache, write=True)
 
         def deco(fn):
             wrapped = inner(fn)
@@ -140,7 +153,12 @@ def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache) -> None:
     @write("jira", "transition_issue")
     async def _transition(ctx, key, to_status):
         row = await jira.transition(key, to_status)
-        await jira.add_comment(key, f"Moved to {row['status']} {stamp(ctx.user)}")
+        try:
+            await jira.add_comment(key, f"Moved to {row['status']} {stamp(ctx.user)}")
+        except UpstreamError:
+            # The transition is done; only the attribution comment failed. Report it, do not hide it.
+            return [{**row, "requested_by": ctx.user, "outcome": "partial",
+                     "warning": "Status changed, but the attribution comment could not be added."}], "Jira", await site()
         return [{**row, "requested_by": ctx.user}], "Jira", await site()
 
     @app.get("/jira/issues", operation_id="search_issues", response_model=Answer,
@@ -160,21 +178,25 @@ def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache) -> None:
     async def get_issue(ctx: Ctx, key: Annotated[str, Path(pattern=ISSUE_KEY)]):
         return await _get_issue(ctx, key=key)
 
-    @app.post("/jira/issues", operation_id="create_issue", response_model=Answer,
-              summary="Create a Jira issue. Only after the user has confirmed the exact details.")
+    @app.post("/jira/issues", operation_id="create_issue", response_model=Answer, summary=(
+        "Prepare a new Jira issue for the user to approve in Cloud Lens. Nothing is created until they approve."))
     async def create_issue(ctx: Ctx, body: CreateIssue):
-        return await _create_issue(as_user(ctx, body), project=body.project.upper(), summary=body.summary,
-                                   issue_type=body.issue_type, description=body.description)
+        params = dict(project=body.project.upper(), summary=body.summary, issue_type=body.issue_type,
+                      description=body.description)
+        return propose(ctx, body, "jira", "create_issue", "Jira", "Create an issue", f"project {params['project']}",
+                       {k: v for k, v in params.items() if k != "project"}, params)
 
-    @app.post("/jira/issues/{key}/comments", operation_id="add_comment", response_model=Answer,
-              summary="Add a comment to a Jira issue. Only after the user has confirmed the text.")
+    @app.post("/jira/issues/{key}/comments", operation_id="add_comment", response_model=Answer, summary=(
+        "Prepare a comment on a Jira issue for the user to approve in Cloud Lens. Nothing is posted until they approve."))
     async def add_comment(ctx: Ctx, key: Annotated[str, Path(pattern=ISSUE_KEY)], body: AddComment):
-        return await _comment(as_user(ctx, body), key=key, text=body.text)
+        return propose(ctx, body, "jira", "add_comment", "Jira", "Add a comment", key,
+                       {"text": body.text}, {"key": key, "text": body.text})
 
-    @app.post("/jira/issues/{key}/transition", operation_id="transition_issue", response_model=Answer,
-              summary="Move a Jira issue to another status. Only after the user has confirmed.")
+    @app.post("/jira/issues/{key}/transition", operation_id="transition_issue", response_model=Answer, summary=(
+        "Prepare moving a Jira issue to another status, for the user to approve in Cloud Lens. Nothing changes until they approve."))
     async def transition_issue(ctx: Ctx, key: Annotated[str, Path(pattern=ISSUE_KEY)], body: Transition):
-        return await _transition(as_user(ctx, body), key=key, to_status=body.to_status)
+        return propose(ctx, body, "jira", "transition_issue", "Jira", "Change the status", key,
+                       {"to_status": body.to_status}, {"key": key, "to_status": body.to_status})
 
     # ---------------- Confluence ----------------
     @read("confluence", "search_pages")
@@ -205,17 +227,18 @@ def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache) -> None:
     async def get_page(ctx: Ctx, page_id: Annotated[str, Path(pattern=PAGE_ID)]):
         return await _get_page(ctx, page_id=page_id)
 
-    @app.post("/confluence/pages", operation_id="create_page", response_model=Answer,
-              summary="Create a Confluence page. Only after the user has confirmed title, space and text.")
+    @app.post("/confluence/pages", operation_id="create_page", response_model=Answer, summary=(
+        "Prepare a new Confluence page for the user to approve in Cloud Lens. Nothing is created until they approve."))
     async def create_page(ctx: Ctx, body: CreatePage):
-        return await _create_page(as_user(ctx, body), space=body.space, title=body.title,
-                                  body=f"{body.body}\n\nCreated {stamp(body.requested_by)}", parent_id=body.parent_id)
+        params = dict(space=body.space, title=body.title, body=body.body, parent_id=body.parent_id)
+        return propose(ctx, body, "confluence", "create_page", "Confluence", "Create a page", f"space {body.space}",
+                       {"title": body.title, "body": body.body, "parent_id": body.parent_id}, params)
 
-    @app.put("/confluence/pages/{page_id}", operation_id="update_page", response_model=Answer,
-             summary="Replace a Confluence page's text. Only after the user has confirmed the new text.")
+    @app.put("/confluence/pages/{page_id}", operation_id="update_page", response_model=Answer, summary=(
+        "Prepare new text for a Confluence page, for the user to approve in Cloud Lens. Nothing changes until they approve."))
     async def update_page(ctx: Ctx, page_id: Annotated[str, Path(pattern=PAGE_ID)], body: UpdatePage):
-        return await _update_page(as_user(ctx, body), page_id=page_id,
-                                  body=f"{body.body}\n\nUpdated {stamp(body.requested_by)}", title=body.title)
+        return propose(ctx, body, "confluence", "update_page", "Confluence", "Replace the page text", f"page {page_id}",
+                       {"title": body.title, "body": body.body}, dict(page_id=page_id, body=body.body, title=body.title))
 
     # ---------------- ServiceNow ----------------
     @read("servicenow", "list_incidents")
@@ -258,23 +281,53 @@ def register(app: FastAPI, Ctx, saas: SaasConnectors, cache: TTLCache) -> None:
     async def get_incident(ctx: Ctx, number: Annotated[str, Path(pattern=INC)]):
         return await _get_inc(ctx, number=number)
 
-    @app.post("/servicenow/incidents", operation_id="create_incident", response_model=Answer,
-              summary="Create a ServiceNow incident. Only after the user has confirmed the details.")
+    @app.post("/servicenow/incidents", operation_id="create_incident", response_model=Answer, summary=(
+        "Prepare a new ServiceNow incident for the user to approve in Cloud Lens. Nothing is created until they approve."))
     async def create_incident(ctx: Ctx, body: CreateIncident):
-        note = f"Created {stamp(body.requested_by)}"
-        description = f"{body.description}\n\n{note}" if body.description else note
-        return await _create_inc(as_user(ctx, body), short_description=body.short_description, description=description,
-                                 urgency=body.urgency, impact=body.impact, assignment_group=body.assignment_group)
+        params = dict(short_description=body.short_description, description=body.description, urgency=body.urgency,
+                      impact=body.impact, assignment_group=body.assignment_group)
+        return propose(ctx, body, "servicenow", "create_incident", "ServiceNow", "Create an incident", "new incident",
+                       params, params)
 
-    @app.patch("/servicenow/incidents/{number}", operation_id="update_incident", response_model=Answer,
-               summary="Add a work note or comment to an incident, or change its state. Only after the user has confirmed.")
+    @app.patch("/servicenow/incidents/{number}", operation_id="update_incident", response_model=Answer, summary=(
+        "Prepare a work note, comment or state change on an incident, for the user to approve in Cloud Lens. "
+        "Nothing changes until they approve."))
     async def update_incident(ctx: Ctx, number: Annotated[str, Path(pattern=INC)], body: UpdateIncident):
-        tag = stamp(body.requested_by)
-        work_note = f"{body.work_note}\n\n({tag})" if body.work_note else None
-        comment = f"{body.comment}\n\n({tag})" if body.comment else None
-        if body.state and not (work_note or comment):
-            work_note = f"State changed to {body.state} {tag}"
-        return await _update_inc(as_user(ctx, body), number=number, work_note=work_note, state=body.state, comment=comment)
+        params = dict(number=number, work_note=body.work_note, comment=body.comment, state=body.state)
+        return propose(ctx, body, "servicenow", "update_incident", "ServiceNow", "Update the incident", number,
+                       {"work_note": body.work_note, "comment": body.comment, "state": body.state}, params)
+
+    # ---------------- what runs after approval (ctx.user is the verified approver) ----------------
+    async def run_create_page(ctx, space, title, body, parent_id=None):
+        return await _create_page(ctx, space=space, title=title, parent_id=parent_id,
+                                  body=f"{body}\n\nCreated {stamp(ctx.user)}")
+
+    async def run_update_page(ctx, page_id, body, title=None):
+        return await _update_page(ctx, page_id=page_id, title=title, body=f"{body}\n\nUpdated {stamp(ctx.user)}")
+
+    async def run_create_incident(ctx, short_description, description, urgency, impact, assignment_group):
+        note = f"Created {stamp(ctx.user)}"
+        return await _create_inc(ctx, short_description=short_description,
+                                 description=f"{description}\n\n{note}" if description else note,
+                                 urgency=urgency, impact=impact, assignment_group=assignment_group)
+
+    async def run_update_incident(ctx, number, work_note, comment, state):
+        tag = stamp(ctx.user)
+        work_note = f"{work_note}\n\n({tag})" if work_note else None
+        comment = f"{comment}\n\n({tag})" if comment else None
+        if state and not (work_note or comment):
+            work_note = f"State changed to {state} {tag}"
+        return await _update_inc(ctx, number=number, work_note=work_note, state=state, comment=comment)
+
+    register_approvals(app, Ctx, approvals, {
+        ("jira", "create_issue"): _create_issue,
+        ("jira", "add_comment"): _comment,
+        ("jira", "transition_issue"): _transition,
+        ("confluence", "create_page"): run_create_page,
+        ("confluence", "update_page"): run_update_page,
+        ("servicenow", "create_incident"): run_create_incident,
+        ("servicenow", "update_incident"): run_update_incident,
+    })
 
     @app.get("/servicenow/changes", operation_id="list_changes", response_model=Answer,
              summary="ServiceNow change requests by state or assignment group (latest start first).")

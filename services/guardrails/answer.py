@@ -12,6 +12,7 @@ class CallContext(BaseModel):
     caller: str
     user: str | None = None
     correlation_id: str
+    approval_id: str | None = None   # set when a change runs after the user approved it
 
 
 class Answer(BaseModel):

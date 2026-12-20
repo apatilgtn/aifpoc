@@ -44,6 +44,31 @@ def basic(user: str, pw: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
 
 
+class _Approved:
+    """The approve response's answer, shaped like the old direct write response."""
+
+    def __init__(self, answer: dict):
+        self.status_code = 200
+        self._answer = answer
+        self.headers = {} if answer.get("ok", True) else {"x-tool-error": str(answer["error_status"])}
+
+    def json(self) -> dict:
+        return self._answer
+
+
+def change(client, method: str, path: str, **kw):
+    """A change is proposed by the tool call, then runs when the requester approves it (R2)."""
+    proposed = getattr(client, method)(path, **kw)
+    assert proposed.status_code == 200, proposed.text
+    row = proposed.json()["data"][0]
+    assert row["outcome"] == "pending_approval", proposed.text
+    who = kw["json"]["requested_by"]
+    r = client.post(f"/approvals/{row['approval_id']}/approve",
+                    headers={**kw.get("headers", {}), "x-approver-upn": who})
+    assert r.status_code == 200, r.text
+    return _Approved(r.json()["answer"])
+
+
 def tool_error(r, status: int) -> dict:
     """Errors the agent should explain come back as HTTP 200 with ok=false, so Foundry does not
     abort the whole answer; the original status is kept in the body and the x-tool-error header."""
@@ -115,7 +140,7 @@ def test_jira_issue_key_is_validated(client):
 def test_jira_create_issue_sends_adf_description(client):
     route = respx.post(f"{SITE}/rest/api/3/issue").mock(
         return_value=httpx.Response(201, json={"id": "100", "key": "OPS-9"}))
-    r = client.post("/jira/issues", json={"project": "OPS", "summary": "Rotate keys", "requested_by": WHO,
+    r = change(client, "post", "/jira/issues", json={"project": "OPS", "summary": "Rotate keys", "requested_by": WHO,
                                           "description": "Line one\nLine two", "issue_type": "Task"}, headers=H)
     assert r.status_code == 200
     assert r.json()["data"][0] == {"key": "OPS-9", "url": f"{SITE}/browse/OPS-9", "result": "created", "requested_by": WHO}
@@ -132,7 +157,7 @@ def test_jira_create_issue_sends_adf_description(client):
 def test_jira_add_comment(client):
     route = respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(
         return_value=httpx.Response(201, json={"id": "5"}))
-    r = client.post("/jira/issues/OPS-9/comments", json={"text": "Done", "requested_by": WHO}, headers=H)
+    r = change(client, "post", "/jira/issues/OPS-9/comments", json={"text": "Done", "requested_by": WHO}, headers=H)
     assert r.status_code == 200
     body = json.loads(route.calls.last.request.content)["body"]
     assert body["type"] == "doc" and STAMP in json.dumps(body)
@@ -145,7 +170,7 @@ def test_jira_transition_by_status_name(client):
                         {"id": "31", "name": "Finish", "to": {"name": "Done"}}]}))
     post = respx.post(f"{SITE}/rest/api/3/issue/OPS-9/transitions").mock(return_value=httpx.Response(204))
     note = respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(return_value=httpx.Response(201, json={"id": "6"}))
-    r = client.post("/jira/issues/OPS-9/transition", json={"to_status": "done", "requested_by": WHO}, headers=H)
+    r = change(client, "post", "/jira/issues/OPS-9/transition", json={"to_status": "done", "requested_by": WHO}, headers=H)
     assert r.status_code == 200
     assert json.loads(post.calls.last.request.content) == {"transition": {"id": "31"}}
     assert f"Moved to Done {STAMP}" in json.dumps(json.loads(note.calls.last.request.content))
@@ -155,7 +180,7 @@ def test_jira_transition_by_status_name(client):
 def test_jira_transition_unknown_status_lists_options(client):
     respx.get(f"{SITE}/rest/api/3/issue/OPS-9/transitions").mock(return_value=httpx.Response(200, json={
         "transitions": [{"id": "11", "name": "Start", "to": {"name": "In Progress"}}]}))
-    r = client.post("/jira/issues/OPS-9/transition", json={"to_status": "Closed", "requested_by": WHO}, headers=H)
+    r = change(client, "post", "/jira/issues/OPS-9/transition", json={"to_status": "Closed", "requested_by": WHO}, headers=H)
     assert "In Progress" in tool_error(r, 409)["error"]
 
 
@@ -213,7 +238,7 @@ def test_confluence_create_page_resolves_space_key(client):
     respx.get(f"{SITE}/wiki/api/v2/spaces").mock(return_value=httpx.Response(200, json={"results": [{"id": "9", "key": "OPS"}]}))
     post = respx.post(f"{SITE}/wiki/api/v2/pages").mock(return_value=httpx.Response(200, json={
         "id": "555", "title": "Notes", "_links": {"webui": "/spaces/OPS/pages/555"}}))
-    r = client.post("/confluence/pages", json={"space": "OPS", "title": "Notes", "body": "a <b>\n\nsecond", "requested_by": WHO}, headers=H)
+    r = change(client, "post", "/confluence/pages", json={"space": "OPS", "title": "Notes", "body": "a <b>\n\nsecond", "requested_by": WHO}, headers=H)
     assert r.status_code == 200
     sent = json.loads(post.calls.last.request.content)
     assert sent["spaceId"] == "9" and sent["status"] == "current"
@@ -227,7 +252,7 @@ def test_confluence_update_page_bumps_version(client):
         "body": {"storage": {"value": "<p>old</p>"}}, "_links": {"webui": "/x"}}))
     put = respx.put(f"{SITE}/wiki/api/v2/pages/123").mock(return_value=httpx.Response(200, json={
         "id": "123", "title": "Runbook", "version": {"number": 5}, "_links": {"webui": "/x"}}))
-    r = client.put("/confluence/pages/123", json={"body": "new", "requested_by": WHO}, headers=H)
+    r = change(client, "put", "/confluence/pages/123", json={"body": "new", "requested_by": WHO}, headers=H)
     assert r.status_code == 200
     sent = json.loads(put.calls.last.request.content)
     assert sent["version"]["number"] == 5 and sent["title"] == "Runbook"
@@ -276,7 +301,7 @@ def test_snow_incident_not_found_is_404(client):
 def test_snow_create_incident(client):
     post = respx.post(f"{SNOW}/api/now/table/incident").mock(return_value=httpx.Response(201, json={"result": {
         "number": "INC0010002", "sys_id": "def"}}))
-    r = client.post("/servicenow/incidents", json={"short_description": "Printer jam", "urgency": 3, "impact": 3, "requested_by": WHO}, headers=H)
+    r = change(client, "post", "/servicenow/incidents", json={"short_description": "Printer jam", "urgency": 3, "impact": 3, "requested_by": WHO}, headers=H)
     assert r.json()["data"][0]["number"] == "INC0010002"
     sent = json.loads(post.calls.last.request.content)
     assert sent["short_description"] == "Printer jam" and sent["urgency"] == "3"
@@ -289,7 +314,7 @@ def test_snow_update_incident_adds_work_note(client):
         {"number": "INC0010001", "sys_id": "abc"}]}))
     patch = respx.patch(f"{SNOW}/api/now/table/incident/abc").mock(return_value=httpx.Response(200, json={"result": {
         "number": "INC0010001", "sys_id": "abc", "state": "In Progress"}}))
-    r = client.patch("/servicenow/incidents/INC0010001", json={"work_note": "Investigating", "state": "In Progress", "requested_by": WHO}, headers=H)
+    r = change(client, "patch", "/servicenow/incidents/INC0010001", json={"work_note": "Investigating", "state": "In Progress", "requested_by": WHO}, headers=H)
     assert r.status_code == 200
     sent = json.loads(patch.calls.last.request.content)
     assert sent == {"work_notes": f"Investigating\n\n({STAMP})", "state": "In Progress"}
@@ -356,7 +381,7 @@ def test_snow_state_only_change_adds_stamp_work_note(client):
         {"number": "INC0010001", "sys_id": "abc"}]}))
     patch = respx.patch(f"{SNOW}/api/now/table/incident/abc").mock(return_value=httpx.Response(200, json={"result": {
         "number": "INC0010001", "sys_id": "abc", "state": "Resolved"}}))
-    r = client.patch("/servicenow/incidents/INC0010001", json={"state": "Resolved", "requested_by": WHO}, headers=H)
+    r = change(client, "patch", "/servicenow/incidents/INC0010001", json={"state": "Resolved", "requested_by": WHO}, headers=H)
     assert r.status_code == 200
     sent = json.loads(patch.calls.last.request.content)
     assert sent == {"state": "Resolved", "work_notes": f"State changed to Resolved {STAMP}"}
@@ -366,6 +391,21 @@ def test_snow_state_only_change_adds_stamp_work_note(client):
 def test_write_audit_line_names_the_requester(client, caplog):
     respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(return_value=httpx.Response(201, json={"id": "5"}))
     with caplog.at_level("INFO", logger="audit"):
-        client.post("/jira/issues/OPS-9/comments", json={"text": "Done", "requested_by": WHO}, headers=H)
+        change(client, "post", "/jira/issues/OPS-9/comments", json={"text": "Done", "requested_by": WHO}, headers=H)
     lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "audit"]
     assert lines and lines[-1]["user"] == WHO and lines[-1]["operation"] == "add_comment"
+
+
+# R5: transition succeeds but the attribution comment fails -> reported as partial, not an error
+@respx.mock
+def test_jira_transition_partial_when_comment_fails(client):
+    respx.get(f"{SITE}/rest/api/3/issue/OPS-9/transitions").mock(return_value=httpx.Response(200, json={
+        "transitions": [{"id": "31", "name": "Finish", "to": {"name": "Done"}}]}))
+    respx.post(f"{SITE}/rest/api/3/issue/OPS-9/transitions").mock(return_value=httpx.Response(204))
+    respx.post(f"{SITE}/rest/api/3/issue/OPS-9/comment").mock(return_value=httpx.Response(500, text="down"))
+    r = change(client, "post", "/jira/issues/OPS-9/transition", json={"to_status": "done", "requested_by": WHO}, headers=H)
+    assert r.status_code == 200
+    row = r.json()["data"][0]
+    assert row["outcome"] == "partial"
+    assert row["status"] == "Done"
+    assert "comment" in row["warning"].lower()

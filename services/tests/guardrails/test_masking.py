@@ -35,3 +35,23 @@ def test_mask_inside_lists():
     result, report = mask([{"v": "AccountKey=abc123def456=="}])
     assert "abc123def456" not in json.dumps(result)
     assert report.count == 1
+
+
+# R3: credentials stored under sensitive field names are masked even without a label in the value
+def test_mask_sensitive_keys_at_any_depth():
+    value = {"tags": {"password": "dummy-pass-1", "api_key": "dummy-key-2"},
+             "items": [{"settings": {"clientSecret": "dummy-secret-3", "Access-Token": 12345}}]}
+    result, report = mask(value)
+    dumped = json.dumps(result)
+    for v in ["dummy-pass-1", "dummy-key-2", "dummy-secret-3", "12345"]:
+        assert v not in dumped
+    assert report.count == 4
+    assert "sensitive_field" in report.found
+
+
+def test_mask_sensitive_keys_leave_ordinary_fields():
+    value = {"key": "OPS-12", "secretName": "atlassian-api-token", "max_tokens": 4000,
+             "keyVaultName": "kv-x", "password": "", "token": None}
+    result, report = mask(value)
+    assert result == value
+    assert report.count == 0

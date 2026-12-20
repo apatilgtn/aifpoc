@@ -111,14 +111,56 @@ resource toolsPolicyRes 'Microsoft.ApiManagement/service/apis/policies@2024-05-0
   properties: { format: 'rawxml', value: toolsPolicy }
 }
 
+// ---------- approvals API: the user's own Approve / Cancel for a pending change (review R2) ----------
+var approvalsPolicy = replace(replace(replace(replace(loadTextContent('apim/approvals-api-policy.xml'),
+  '__TENANT_ID__', tenantId),
+  '__CHAT_API_APP_ID__', chatApiAppId),
+  '__TOOLS_SERVICE_APP_ID__', toolsServiceAppId),
+  '__TOOLS_BACKEND_URL__', toolsBackendUrl)
+
+resource approvalsApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = {
+  parent: apim
+  name: 'approvals'
+  properties: {
+    displayName: 'Approvals'
+    path: 'approvals'
+    protocols: [ 'https' ]
+    subscriptionRequired: false
+    serviceUrl: '${toolsBackendUrl}/approvals'
+  }
+}
+
+var approvalOps = [
+  { name: 'get-approval', method: 'GET', url: '/{id}', display: 'See a pending change' }
+  { name: 'approve', method: 'POST', url: '/{id}/approve', display: 'Approve a pending change' }
+  { name: 'cancel', method: 'POST', url: '/{id}/cancel', display: 'Cancel a pending change' }
+]
+
+resource approvalOp 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = [for o in approvalOps: {
+  parent: approvalsApi
+  name: o.name
+  properties: {
+    displayName: o.display
+    method: o.method
+    urlTemplate: o.url
+    templateParameters: [ { name: 'id', type: 'string', required: true } ]
+  }
+}]
+
+resource approvalsPolicyRes 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = {
+  parent: approvalsApi
+  name: 'policy'
+  properties: { format: 'rawxml', value: approvalsPolicy }
+}
+
 // ---------- request logging with correlation + user headers ----------
 var diagSettings = {
   alwaysLog: 'allErrors'
   loggerId: empty(appInsightsName) ? '' : logger.id
   sampling: { samplingType: 'fixed', percentage: 100 }
   httpCorrelationProtocol: 'W3C'
-  frontend: { request: { headers: [ 'x-correlation-id', 'x-user-upn' ] }, response: { headers: [] } }
-  backend: { request: { headers: [ 'x-correlation-id', 'x-user-upn' ] }, response: { headers: [] } }
+  frontend: { request: { headers: [ 'x-correlation-id', 'x-user-upn', 'x-approver-upn' ] }, response: { headers: [] } }
+  backend: { request: { headers: [ 'x-correlation-id', 'x-user-upn', 'x-approver-upn' ] }, response: { headers: [] } }
 }
 
 resource agentDiag 'Microsoft.ApiManagement/service/apis/diagnostics@2024-05-01' = if (!empty(appInsightsName)) {
@@ -134,4 +176,11 @@ resource toolsDiag 'Microsoft.ApiManagement/service/apis/diagnostics@2024-05-01'
 }
 
 output agentUrl string = '${apim.properties.gatewayUrl}/agent/responses'
+resource approvalsDiag 'Microsoft.ApiManagement/service/apis/diagnostics@2024-05-01' = if (!empty(appInsightsName)) {
+  parent: approvalsApi
+  name: 'applicationinsights'
+  properties: diagSettings
+}
+
+output approvalsUrl string = '${apim.properties.gatewayUrl}/approvals'
 output toolsUrl string = '${apim.properties.gatewayUrl}/tools'

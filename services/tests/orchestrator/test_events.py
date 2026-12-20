@@ -1,4 +1,6 @@
-from orchestrator.events import map_foundry_event, source_for
+import json
+
+from orchestrator.events import approval_ids_in_text, map_foundry_event, source_for
 
 
 def test_text_delta():
@@ -49,3 +51,18 @@ def test_source_for_saas_tools():
     assert source_for("jira_search_issues") == "jira"
     assert source_for("confluence_get_page") == "confluence"
     assert source_for("servicenow_list_incidents") == "servicenow"
+
+
+# R2: approval ids reach the UI from the tool result (when the stream carries it) or the reply's marker
+AID = "3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e"
+
+
+def test_tool_output_with_approval_id_maps_to_approval_event():
+    output = json.dumps({"data": [{"outcome": "pending_approval", "approval_id": AID}]})
+    evt = {"type": "response.output_item.done", "item": {"type": "openapi_call", "name": "jira_add_comment", "output": output}}
+    assert ("approval", {"approval_id": AID}) in map_foundry_event(evt)
+
+
+def test_approval_ids_in_text():
+    text = f"Here is the change.\n\n[[approve:{AID}]]\n[[approve:not-a-uuid]]"
+    assert approval_ids_in_text(text) == [AID]

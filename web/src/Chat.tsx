@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ApprovalCard, type ApprovalClient, stripApprovalMarkers } from './Approval';
 import { badgeFor } from './badges';
 import { Logo } from './Logo';
 import type { Msg } from './useChat';
@@ -37,6 +38,7 @@ interface Props {
   busy: boolean;
   error?: string;
   onSend: (text: string) => void;
+  approvals?: ApprovalClient;
 }
 
 function SendIcon() {
@@ -61,7 +63,7 @@ function Pending({ tools }: { tools: string[] }) {
   );
 }
 
-export function Chat({ messages, busy, error, onSend }: Props) {
+export function Chat({ messages, busy, error, onSend, approvals }: Props) {
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const tooLong = draft.length > MAX_CHARS;
@@ -84,7 +86,7 @@ export function Chat({ messages, busy, error, onSend }: Props) {
           <section className="welcome" aria-labelledby="welcome-title">
             <Logo size={48} />
             <h2 id="welcome-title">Ask Cloud Lens about your cloud operations</h2>
-            <p>Live answers from Azure, Jira, Confluence and ServiceNow. Cloud Lens asks you to confirm before it creates or changes anything.</p>
+            <p>Live answers from Azure, Jira, Confluence and ServiceNow. Nothing is created or changed until you press Approve on the change.</p>
             <div className="starters">
               {STARTERS.map((q) => (
                 <button key={q} type="button" className="starter" disabled={busy} onClick={() => onSend(q)}>
@@ -109,11 +111,13 @@ export function Chat({ messages, busy, error, onSend }: Props) {
                       <div className="msg-text plain">{m.text}</div>
                     ) : m.text ? (
                       <div className="msg-text md">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.text}</ReactMarkdown>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripApprovalMarkers(m.text)}</ReactMarkdown>
                       </div>
                     ) : busy && last ? (
                       <Pending tools={m.tools} />
                     ) : null}
+                    {approvals &&
+                      (m.approvals ?? []).map((id) => <ApprovalCard key={id} id={id} client={approvals} />)}
                     {m.role === 'assistant' && m.sources.length > 0 && (
                       <div className="badges">
                         <span className="badges-label">Source</span>

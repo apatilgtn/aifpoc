@@ -201,6 +201,37 @@ button.primary {
 button.primary:hover { background: var(--accent-hover); }
 .signin-note { font-size: 12.5px; color: var(--slate-500); }
 
+/* ---------- change approval card ---------- */
+.approval {
+  margin-top: 12px; padding: 14px 16px; border-radius: 10px;
+  background: var(--card); border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm);
+}
+.approval-pending { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset, var(--shadow-sm); }
+.approval-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; align-items: baseline; }
+.approval-title { font-weight: 600; }
+.approval-status { font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.approval-failed .approval-status, .approval-unknown .approval-status { color: var(--danger); }
+.approval-cancelled .approval-status, .approval-expired .approval-status { color: var(--slate-500); }
+.approval-details { margin: 10px 0 0; display: grid; gap: 6px; }
+.approval-details div { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 12px; }
+.approval-details dt { color: var(--slate-500); font-size: 13px; }
+.approval-details dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-result { margin-top: 10px; }
+.approval-result a { color: var(--accent); font-weight: 600; }
+.approval-problem {
+  margin-top: 10px; padding: 8px 12px; border-radius: 8px;
+  background: var(--danger-soft); color: var(--danger); border: 1px solid #fecaca; font-size: 14px;
+}
+.approval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.approval-actions button.primary { margin-top: 0; width: auto; min-height: 44px; padding: 0 22px; }
+button.secondary {
+  min-height: 44px; padding: 0 18px; border-radius: 10px; font-weight: 600;
+  background: var(--card); color: var(--slate-700); border: 1px solid var(--border-strong);
+}
+button.secondary:hover:not(:disabled) { border-color: var(--slate-500); }
+.approval-actions button:disabled { opacity: 0.55; }
+.approval-muted { font-size: 12.5px; color: var(--slate-500); }
+
 /* ---------- small screens / motion ---------- */
 @media (max-width: 640px) {
   .topbar { padding: 10px 14px; gap: 10px; }

@@ -19,13 +19,14 @@ def rsa_key():
 @pytest.fixture
 def make_token(rsa_key):
     def _make(audience: str, *, appid: str | None = None, roles: list[str] | None = None,
-              upn: str | None = None, expires_in: int = 3600, issuer: str | None = None) -> str:
+              upn: str | None = None, expires_in: int = 3600, issuer: str | None = None,
+              oid: str | None = None) -> str:
         now = int(time.time())
         claims = {
             "iss": issuer or f"https://login.microsoftonline.com/{TENANT}/v2.0",
             "aud": audience,
             "tid": TENANT,
-            "oid": str(uuid.uuid4()),
+            "oid": oid or str(uuid.uuid4()),
             "iat": now - 10,
             "nbf": now - 10,
             "exp": now + expires_in,

@@ -95,7 +95,10 @@ module envDns 'modules/aca-dns.bicep' = {
   }
 }
 
-var scale = { minReplicas: 0, maxReplicas: 2 }
+// Exactly one replica each (review R4): conversation history (orchestrator) and pending changes
+// awaiting approval (tools service) are held in memory, so a second replica would not see them and
+// scaling to zero would drop them. A restart still clears both; shared storage is the lasting fix.
+var scale = { minReplicas: 1, maxReplicas: 1 }
 
 resource toolsApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: 'ca-tools-service'

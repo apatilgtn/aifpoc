@@ -1,0 +1,41 @@
+# Local run with no Azure: stub agent instead of APIM + Foundry, fake reader instead of Azure.
+# docker compose up --build   then open http://localhost:8080
+services:
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_AUTH_MODE: none
+    environment:
+      ORCHESTRATOR_URL: http://orchestrator:8000
+    ports: ["8080:8080"]
+    depends_on: [orchestrator]
+
+  orchestrator:
+    build:
+      context: ./services
+      dockerfile: orchestrator/Dockerfile
+    environment:
+      ENVIRONMENT: local
+      AUTH_DISABLED: "1"
+      TENANT_ID: local
+      AGENT_API_URL: http://stub-agent:9000/agent/responses
+    depends_on: [stub-agent]
+
+  stub-agent:
+    build:
+      context: ./services
+      dockerfile: orchestrator/Dockerfile
+    command: ["uvicorn", "orchestrator.stub_agent:app", "--host", "0.0.0.0", "--port", "9000"]
+
+  tools-service:
+    build:
+      context: ./services
+      dockerfile: tools_service/Dockerfile
+    environment:
+      ENVIRONMENT: local
+      AUTH_DISABLED: "1"
+      READER: fake
+      TENANT_ID: local
+      SUBSCRIPTION_ID: 1bc9c02f-faa9-498b-a492-47830ed1dfef
+    ports: ["8081:8080"]

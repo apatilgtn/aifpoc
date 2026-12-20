@@ -1,0 +1,20 @@
+# Rendered at container start by the nginx image (envsubst on ${ORCHESTRATOR_URL}).
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+
+    location /api/ {
+        proxy_pass ${ORCHESTRATOR_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $proxy_host;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 180s;
+    }
+
+    location / {
+        try_files $uri /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

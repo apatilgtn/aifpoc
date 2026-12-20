@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+# Node / web build
+node_modules/
+dist/
+*.tsbuildinfo
+# Local env and secrets (never commit)
+.env
+.env.*
+*.pem
+*.pfx
+# Tooling scratch
+.superpowers/

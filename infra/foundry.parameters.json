@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": { "value": "australiaeast" },
+    "aiServices": { "value": "aifpocfdy" },
+    "firstProjectName": { "value": "aifpocproject" },
+    "displayName": { "value": "aifpoc-project" },
+    "modelName": { "value": "gpt-4.1-mini" },
+    "modelFormat": { "value": "OpenAI" },
+    "modelVersion": { "value": "2025-04-14" },
+    "modelSkuName": { "value": "Standard" },
+    "modelCapacity": { "value": 30 },
+    "existingVnetResourceId": { "value": "/subscriptions/1bc9c02f-faa9-498b-a492-47830ed1dfef/resourceGroups/rg-aifoundry-poc/providers/Microsoft.Network/virtualNetworks/aifpoc-vnet" },
+    "agentSubnetName": { "value": "snet-agents" },
+    "peSubnetName": { "value": "snet-private-endpoints" },
+    "reuseExistingSubnets": { "value": true },
+    "disableLocalAuth": { "value": true },
+    "enableContainerRegistry": { "value": true },
+    "existingDnsZones": {
+      "value": {
+        "privatelink.services.ai.azure.com": "rg-aifoundry-poc",
+        "privatelink.openai.azure.com": "rg-aifoundry-poc",
+        "privatelink.cognitiveservices.azure.com": "rg-aifoundry-poc",
+        "privatelink.search.windows.net": "",
+        "privatelink.blob.core.windows.net": "",
+        "privatelink.documents.azure.com": "",
+        "privatelink.azurecr.io": ""
+      }
+    }
+  }
+}

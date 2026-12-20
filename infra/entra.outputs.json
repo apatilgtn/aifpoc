@@ -1,0 +1,21 @@
+﻿{
+    "tenantId":  "93dc571f-0e38-4e95-8b30-2add188e3958",
+    "groupId":  "a31d95eb-ec34-4dc1-9710-a342c5e608e6",
+    "chatUiClientId":  "6a11d3ba-1f0b-4ad4-a07e-137ce49e9c46",
+    "chatApiAppId":  "1c37a1e8-f55e-4802-a92a-85f842d0cd19",
+    "chatApiAppIdUri":  "api://1c37a1e8-f55e-4802-a92a-85f842d0cd19",
+    "chatApiSpId":  "a28f59ae-e900-4c01-8ee4-83895a801c0c",
+    "chatUserRoleId":  "026b8228-dfa3-4bbc-ae98-a4a2d0911f7c",
+    "chatWriterRoleId":  "46d5aa0d-c3a5-42d6-8b57-dd6d68fff94d",
+    "writersGroupId":  "341cedcd-6f82-4e43-b143-63038708bb18",
+    "chatAskScope":  "api://1c37a1e8-f55e-4802-a92a-85f842d0cd19/Chat.Ask",
+    "toolsApiAppId":  "85ce5c9c-2ad2-4279-8857-f244878f73a3",
+    "toolsApiAppIdUri":  "api://85ce5c9c-2ad2-4279-8857-f244878f73a3",
+    "toolsApiSpId":  "e0584175-64bc-4528-b1ea-aad255805f6a",
+    "toolsReadRoleId":  "1cc6664d-df50-42f0-b555-ed9275080713",
+    "toolsWriteRoleId":  "56c17a44-36cf-499f-95ac-b6f5b79e31cc",
+    "toolsServiceAppId":  "2a547392-f10d-4e09-8608-7414d7626011",
+    "toolsServiceAppIdUri":  "api://2a547392-f10d-4e09-8608-7414d7626011",
+    "toolsServiceSpId":  "a29af492-2d5d-411a-bbb6-02ee219be75b",
+    "toolsServiceCallerRoleId":  "9195ce01-ba07-4d87-8585-e4381e894b0c"
+}

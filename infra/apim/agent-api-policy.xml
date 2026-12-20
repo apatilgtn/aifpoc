@@ -1,0 +1,78 @@
+<policies>
+  <inbound>
+    <base />
+    <!-- Only signed-in members of sg-aifoundry-poc-users (app role Chat.User) get through. -->
+    <validate-azure-ad-token tenant-id="__TENANT_ID__" header-name="Authorization" failed-validation-httpcode="401" failed-validation-error-message="Sign-in required." output-token-variable-name="jwt">
+      <audiences>
+        <audience>__CHAT_API_APP_ID__</audience>
+        <audience>api://__CHAT_API_APP_ID__</audience>
+      </audiences>
+      <required-claims>
+        <claim name="roles" match="any">
+          <value>Chat.User</value>
+        </claim>
+      </required-claims>
+    </validate-azure-ad-token>
+    <rate-limit-by-key calls="60" renewal-period="60" counter-key="@(((Jwt)context.Variables[&quot;jwt&quot;]).Claims.GetValueOrDefault(&quot;oid&quot;, &quot;anonymous&quot;))" />
+    <set-header name="x-correlation-id" exists-action="skip">
+      <value>@(context.RequestId.ToString())</value>
+    </set-header>
+    <set-header name="x-user-upn" exists-action="override">
+      <value>@{ var t = (Jwt)context.Variables["jwt"]; return t.Claims.GetValueOrDefault("preferred_username", t.Claims.GetValueOrDefault("upn", "unknown")); }</value>
+    </set-header>
+    <!-- Pin the target: the caller cannot choose another agent or model. Chat.Writer holders get the
+         agent with change tools; everyone else gets the read-only agent, which has no change tools at all. -->
+    <!-- The signed-in user comes from the validated token and is put first in the conversation as a
+         developer message; any system/developer message the caller sends is dropped, so it cannot be faked. -->
+    <set-body>@{
+      var body = context.Request.Body.As<JObject>(preserveContent: true);
+      var t = (Jwt)context.Variables["jwt"];
+      var upn = t.Claims.GetValueOrDefault("preferred_username", t.Claims.GetValueOrDefault("upn", "unknown"));
+      var roles = t.Claims.GetValueOrDefault("roles", new string[0]);
+      var writer = roles.Contains("Chat.Writer");
+      var agent = writer ? "__AGENT_NAME__" : "__READ_AGENT_NAME__";
+      body.Remove("model");
+      body.Remove("agent_reference");
+      body.Remove("tools");
+      body.Remove("instructions");
+      if (string.IsNullOrEmpty(agent)) {
+        body["model"] = "__MODEL_DEPLOYMENT__";
+      } else {
+        body["agent_reference"] = new JObject(new JProperty("type", "agent_reference"), new JProperty("name", agent));
+      }
+      var items = new JArray();
+      items.Add(new JObject(new JProperty("type", "message"), new JProperty("role", "developer"), new JProperty("content",
+        "Signed-in user: " + upn + " (verified by the Cloud Lens gateway). Access: " + (writer ? "writer" : "read-only") + ".")));
+      var input = body["input"];
+      if (input != null && input.Type == JTokenType.String) {
+        items.Add(new JObject(new JProperty("type", "message"), new JProperty("role", "user"), new JProperty("content", (string)input)));
+      } else if (input != null && input.Type == JTokenType.Array) {
+        foreach (var item in (JArray)input) {
+          var role = item.Type == JTokenType.Object ? (string)item["role"] : null;
+          if (role == "user" || role == "assistant") {
+            items.Add(new JObject(new JProperty("type", "message"), new JProperty("role", role), new JProperty("content", item["content"])));
+          }
+        }
+      }
+      body["input"] = items;
+      body["metadata"] = new JObject(
+        new JProperty("user", upn),
+        new JProperty("access", writer ? "writer" : "read-only"),
+        new JProperty("correlation_id", context.Request.Headers.GetValueOrDefault("x-correlation-id", context.RequestId.ToString())));
+      return body.ToString();
+    }</set-body>
+    <!-- Replace the user's token with APIM's managed identity token for Foundry. -->
+    <authentication-managed-identity resource="https://ai.azure.com" />
+    <set-backend-service base-url="__PROJECT_ENDPOINT__/openai/v1" />
+    <rewrite-uri template="/responses" copy-unmatched-params="false" />
+  </inbound>
+  <backend>
+    <forward-request buffer-response="false" timeout="180" />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

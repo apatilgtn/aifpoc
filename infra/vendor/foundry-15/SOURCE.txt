@@ -1,0 +1,1 @@
+source: microsoft-foundry/foundry-samples@694aa16cc9732093099ae5abe047e27f79c0d92e (2026-12-18)
